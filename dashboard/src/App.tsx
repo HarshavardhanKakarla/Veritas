@@ -44,15 +44,24 @@ export default function App() {
     return () => ws.close();
   }, []);
 
+  const refreshSelectedDiscrepancies = async (auditId: string) => {
+    if (!auditId) return;
+    const res = await fetch(`${API_BASE}/api/v1/audits/${auditId}/discrepancies`);
+    if (res.ok) setDiscrepancies(await res.json());
+  };
+
   useEffect(() => {
-    if (!selectedAudit) return;
-    fetch(`${API_BASE}/api/v1/audits/${selectedAudit}/discrepancies`)
-      .then((r) => (r.ok ? r.json() : []))
-      .then(setDiscrepancies);
-  }, [selectedAudit]);
+    refreshSelectedDiscrepancies(selectedAudit);
+  }, [selectedAudit, telemetry.nav_status]);
+
+  useEffect(() => {
+    if (telemetry.nav_status.startsWith('SCANNING:') || telemetry.nav_status.startsWith('COMPLETED:')) {
+      loadData();
+    }
+  }, [telemetry.nav_status]);
 
   const startNewAudit = async () => {
-    const res = await fetch(`${API_BASE}/api/v1/audits/start`, { method: 'POST' });
+    const res = await fetch(`${API_BASE}/api/v1/audits/simulate`, { method: 'POST' });
     if (res.ok) {
       const data = await res.json();
       setSelectedAudit(data.audit_id);
@@ -76,7 +85,7 @@ export default function App() {
             Nav Status: <strong>{telemetry.nav_status}</strong> • Expected Units: <strong>{totalExpectedUnits}</strong>
           </span>
         </div>
-        <button className="btn" onClick={startNewAudit}>Start New Audit</button>
+        <button className="btn" onClick={startNewAudit}>Run Simulated Audit</button>
       </header>
 
       <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>

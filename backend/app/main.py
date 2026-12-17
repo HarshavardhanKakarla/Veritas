@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 from typing import List, Set
 import uuid
@@ -19,6 +20,7 @@ from app.schemas import (
     TelemetryIn,
 )
 from app.services.report_gen import generate_csv_report, generate_pdf_report
+from app.services.simulator import run_simulated_audit
 
 Base.metadata.create_all(bind=engine)
 
@@ -83,6 +85,16 @@ def start_audit(db: Session = Depends(get_db)):
     db.commit()
     slots = db.query(ShelfSlot).order_by(ShelfSlot.aisle, ShelfSlot.slot_id).all()
     return StartAuditResponse(audit_id=audit_id, waypoints=[_slot_to_out(s, db) for s in slots])
+
+
+@app.post("/api/v1/audits/simulate")
+async def start_simulated_audit(db: Session = Depends(get_db)):
+    audit_id = str(uuid.uuid4())[:8]
+    run = AuditRun(audit_id=audit_id, status="IN_PROGRESS")
+    db.add(run)
+    db.commit()
+    asyncio.create_task(run_simulated_audit(audit_id, _broadcast_telemetry))
+    return {"audit_id": audit_id, "status": "IN_PROGRESS"}
 
 
 @app.post("/api/v1/audits/{audit_id}/complete", response_model=AuditRunOut)
@@ -195,10 +207,9 @@ def export_report(
     return {"audit": run_dict, "discrepancies": disc_dicts}
 
 
-@app.post("/api/v1/telemetry")
-async def ingest_telemetry(payload: TelemetryIn):
+async def _broadcast_telemetry(data: dict):
     global latest_telemetry
-    latest_telemetry = payload.model_dump()
+    latest_telemetry = data
     dead = []
     for ws in list(ws_clients):
         try:
@@ -207,6 +218,11 @@ async def ingest_telemetry(payload: TelemetryIn):
             dead.append(ws)
     for ws in dead:
         ws_clients.discard(ws)
+
+
+@app.post("/api/v1/telemetry")
+async def ingest_telemetry(payload: TelemetryIn):
+    await _broadcast_telemetry(payload.model_dump())
     return {"status": "ok"}
 
 
