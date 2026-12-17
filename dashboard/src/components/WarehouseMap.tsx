@@ -5,15 +5,41 @@ interface Props {
   slots: Slot[];
   discrepancies: Discrepancy[];
   robotPose: { x: number; y: number; yaw: number };
+  pickMode?: boolean;
+  onMapClick?: (x: number, y: number) => void;
 }
 
-export const WarehouseMap: React.FC<Props> = ({ slots, discrepancies, robotPose }) => {
-  // Map warehouse [-12..12] x [-8..8] into SVG [0..600] x [0..400]
-  const toSvgX = (x: number) => ((x + 12) / 24) * 600;
-  const toSvgY = (y: number) => ((8 - y) / 16) * 400;
+export const WarehouseMap: React.FC<Props> = ({
+  slots,
+  discrepancies,
+  robotPose,
+  pickMode = false,
+  onMapClick,
+}) => {
+  // Auto-scale bounds from slots + robot pose with sensible minimum padding
+  const xs = [...slots.map((s) => s.map_x), ...slots.map((s) => s.waypoint_x), robotPose.x, -12, 12];
+  const ys = [...slots.map((s) => s.map_y), ...slots.map((s) => s.waypoint_y), robotPose.y, -8, 8];
+  const minX = Math.min(...xs) - 1.5;
+  const maxX = Math.max(...xs) + 1.5;
+  const minY = Math.min(...ys) - 1.5;
+  const maxY = Math.max(...ys) + 1.5;
+
+  const width = 600;
+  const height = 400;
+  const toSvgX = (x: number) => ((x - minX) / (maxX - minX)) * width;
+  const toSvgY = (y: number) => ((maxY - y) / (maxY - minY)) * height;
+
+  const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!onMapClick) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * width;
+    const py = ((e.clientY - rect.top) / rect.height) * height;
+    const wx = Number((minX + (px / width) * (maxX - minX)).toFixed(1));
+    const wy = Number((maxY - (py / height) * (maxY - minY)).toFixed(1));
+    onMapClick(wx, wy);
+  };
 
   const flaggedSlots = new Set(discrepancies.filter((d) => !d.resolved).map((d) => d.slot_id));
-
   const rx = toSvgX(robotPose.x);
   const ry = toSvgY(robotPose.y);
   const deg = (-robotPose.yaw * 180) / Math.PI;
@@ -21,21 +47,31 @@ export const WarehouseMap: React.FC<Props> = ({ slots, discrepancies, robotPose 
   return (
     <div className="card">
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
-        <h3 style={{ margin: 0 }}>Warehouse Map & Robot Pose</h3>
+        <h3 style={{ margin: 0 }}>
+          Warehouse Map & Robot Pose{' '}
+          {pickMode && <span style={{ fontSize: 12, color: '#38bdf8' }}>(Click map to place rack)</span>}
+        </h3>
         <span style={{ fontSize: 12, color: '#94a3b8' }}>
           AMR: ({robotPose.x.toFixed(2)}, {robotPose.y.toFixed(2)})
         </span>
       </div>
-      <svg viewBox="0 0 600 400" style={{ width: '100%', background: '#0f172a', borderRadius: 8 }}>
-        {/* Grid lines */}
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        onClick={handleSvgClick}
+        style={{
+          width: '100%',
+          background: '#0f172a',
+          borderRadius: 8,
+          cursor: pickMode ? 'crosshair' : 'default',
+        }}
+      >
         {[...Array(11)].map((_, i) => (
-          <line key={`gx-${i}`} x1={i * 60} y1={0} x2={i * 60} y2={400} stroke="#1e293b" strokeWidth={1} />
+          <line key={`gx-${i}`} x1={i * 60} y1={0} x2={i * 60} y2={height} stroke="#1e293b" strokeWidth={1} />
         ))}
         {[...Array(7)].map((_, i) => (
-          <line key={`gy-${i}`} x1={0} y1={i * 60} x2={600} y2={i * 60} stroke="#1e293b" strokeWidth={1} />
+          <line key={`gy-${i}`} x1={0} y1={i * 60} x2={width} y2={i * 60} stroke="#1e293b" strokeWidth={1} />
         ))}
 
-        {/* Shelf Slots */}
         {slots.map((s) => {
           const sx = toSvgX(s.map_x);
           const sy = toSvgY(s.map_y);
@@ -59,7 +95,6 @@ export const WarehouseMap: React.FC<Props> = ({ slots, discrepancies, robotPose 
           );
         })}
 
-        {/* Robot Footprint & Heading */}
         <g transform={`translate(${rx}, ${ry}) rotate(${deg})`}>
           <circle r={10} fill="#3b82f6" stroke="#93c5fd" strokeWidth={2} />
           <polygon points="14,0 2,-6 2,6" fill="#facc15" />
@@ -68,4 +103,3 @@ export const WarehouseMap: React.FC<Props> = ({ slots, discrepancies, robotPose 
     </div>
   );
 };
-

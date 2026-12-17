@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class SlotOut(BaseModel):
@@ -53,8 +53,7 @@ class ProductOut(BaseModel):
     category: Optional[str] = None
     barcode_value: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ObservationIn(BaseModel):
@@ -82,8 +81,7 @@ class DiscrepancyOut(DiscrepancyIn):
     resolved: bool
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AuditRunOut(BaseModel):
@@ -94,8 +92,7 @@ class AuditRunOut(BaseModel):
     total_slots_scanned: int
     discrepancy_count: int
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class StartAuditResponse(BaseModel):

@@ -7,10 +7,16 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from cv_bridge import CvBridge
-from sensor_msgs.msg import Image, CompressedImage
+from sensor_msgs.msg import CameraInfo, Image, CompressedImage
 from std_msgs.msg import String
-from geometry_msgs.msg import Point
+from geometry_msgs.msg import Point, PointStamped
 from wh_auditor_interfaces.msg import DetectedItem, SlotObservation
+
+try:
+    import tf2_ros
+    import tf2_geometry_msgs  # noqa: F401
+except ImportError:
+    tf2_ros = None
 
 try:
     from ultralytics import YOLO
@@ -52,7 +58,13 @@ class ProductRecognitionNode(Node):
         self.expected_frames = 0
         self.collected_rgb: List[np.ndarray] = []
         self.collected_depth: List[np.ndarray] = []
+        self.camera_intrinsics: Optional[Tuple[float, float, float, float]] = None  # fx, fy, cx, cy
+        self.camera_frame = 'camera_lower_optical_frame'
 
+        self.tf_buffer = tf2_ros.Buffer() if tf2_ros else None
+        self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self) if self.tf_buffer else None
+
+        self.create_subscription(CameraInfo, '/camera_lower/camera_info', self._cam_info_cb, 10)
         self.create_subscription(String, '/perception/scan_meta', self._meta_cb, 10)
         self.create_subscription(Image, '/perception/scan_burst/rgb', self._rgb_cb, 10)
         self.create_subscription(Image, '/perception/scan_burst/depth', self._depth_cb, 10)
@@ -60,6 +72,12 @@ class ProductRecognitionNode(Node):
         self.obs_pub = self.create_publisher(SlotObservation, '/perception/slot_observation', 10)
         self.annot_pub = self.create_publisher(CompressedImage, '/perception/annotated_image/compressed', 10)
         self.get_logger().info('ProductRecognitionNode initialized.')
+
+    def _cam_info_cb(self, msg: CameraInfo):
+        if len(msg.k) >= 6 and msg.k[0] > 0:
+            self.camera_intrinsics = (float(msg.k[0]), float(msg.k[4]), float(msg.k[2]), float(msg.k[5]))
+            if msg.header.frame_id:
+                self.camera_frame = msg.header.frame_id
 
     def _meta_cb(self, msg: String):
         parts = msg.data.split('|')
@@ -104,6 +122,7 @@ class ProductRecognitionNode(Node):
         for (x1, y1, x2, y2, cls_name, det_conf) in detections:
             crop = rep_rgb[max(0, y1):y2, max(0, x1):x2]
             sku, id_conf, id_src = self._identify_sku(crop)
+            pt_map = self._deproject_to_map((x1 + x2) // 2, (y1 + y2) // 2, rep_depth)
             key = (sku or 'UNKNOWN', cls_name)
             if key not in sku_counts:
                 sku_counts[key] = {
@@ -111,6 +130,7 @@ class ProductRecognitionNode(Node):
                     'det_confs': [],
                     'id_confs': [],
                     'id_src': id_src,
+                    'pt_map': pt_map,
                 }
             sku_counts[key]['qty'] += 1
             sku_counts[key]['det_confs'].append(det_conf)
@@ -142,7 +162,7 @@ class ProductRecognitionNode(Node):
             item.detection_confidence = float(np.mean(data['det_confs']))
             item.id_confidence = float(np.mean(data['id_confs']))
             item.id_source = data['id_src']
-            item.position_map = Point(x=0.0, y=0.0, z=0.0)
+            item.position_map = data['pt_map']
             obs_msg.items.append(item)
             det_scores.append(item.detection_confidence)
             id_scores.append(item.id_confidence)
@@ -188,6 +208,27 @@ class ProductRecognitionNode(Node):
                     if match:
                         return match.group(0), 0.85 * score, 'OCR'
         return None, 0.0, 'CLASS_ONLY'
+
+    def _deproject_to_map(self, u: int, v: int, depth_img: np.ndarray) -> Point:
+        if self.camera_intrinsics is None or depth_img.size == 0:
+            return Point(x=0.0, y=0.0, z=0.0)
+        h, w = depth_img.shape[:2]
+        v_c, u_c = max(0, min(h - 1, v)), max(0, min(w - 1, u))
+        d = float(depth_img[v_c, u_c])
+        if not np.isfinite(d) or d <= 0.1:
+            return Point(x=0.0, y=0.0, z=0.0)
+        fx, fy, cx, cy = self.camera_intrinsics
+        cam_pt = PointStamped()
+        cam_pt.header.frame_id = self.camera_frame
+        cam_pt.header.stamp = self.get_clock().now().to_msg()
+        cam_pt.point = Point(x=(u_c - cx) * d / fx, y=(v_c - cy) * d / fy, z=d)
+        if self.tf_buffer:
+            try:
+                map_pt = self.tf_buffer.transform(cam_pt, 'map')
+                return map_pt.point
+            except Exception:
+                pass
+        return cam_pt.point
 
     def _estimate_occupancy(self, depth_img: np.ndarray) -> float:
         valid = depth_img[np.isfinite(depth_img) & (depth_img > 0.1)]

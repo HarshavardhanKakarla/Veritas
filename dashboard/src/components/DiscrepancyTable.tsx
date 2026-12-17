@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Discrepancy } from '../types';
 
 interface Props {
@@ -7,6 +7,8 @@ interface Props {
 }
 
 export const DiscrepancyTable: React.FC<Props> = ({ discrepancies, onResolve }) => {
+  const [selected, setSelected] = useState<Discrepancy | null>(null);
+
   return (
     <div className="card">
       <h3 style={{ marginTop: 0 }}>Discrepancies Detected ({discrepancies.length})</h3>
@@ -31,27 +33,41 @@ export const DiscrepancyTable: React.FC<Props> = ({ discrepancies, onResolve }) 
               </tr>
             )}
             {discrepancies.map((d) => (
-              <tr key={d.discrepancy_id} style={{ borderBottom: '1px solid #1e293b' }}>
+              <tr
+                key={d.discrepancy_id}
+                onClick={() => setSelected(d)}
+                style={{ borderBottom: '1px solid #1e293b', cursor: 'pointer' }}
+              >
                 <td style={{ padding: 8, fontWeight: 600 }}>{d.slot_id}</td>
                 <td style={{ padding: 8 }}>
-                  <span style={{
-                    padding: '2px 8px',
-                    borderRadius: 999,
-                    background: d.resolved ? '#1e293b' : '#7f1d1d',
-                    color: d.resolved ? '#94a3b8' : '#fecaca',
-                    fontSize: 11,
-                  }}>
+                  <span
+                    style={{
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      background: d.resolved ? '#1e293b' : '#7f1d1d',
+                      color: d.resolved ? '#94a3b8' : '#fecaca',
+                      fontSize: 11,
+                    }}
+                  >
                     {d.discrepancy_type}
                   </span>
                 </td>
-                <td style={{ padding: 8 }}>{d.expected_sku} × {d.expected_qty}</td>
-                <td style={{ padding: 8 }}>{d.observed_sku} × {d.observed_qty}</td>
-                <td style={{ padding: 8 }}>{(d.confidence * 100).toFixed(0)}%</td>
                 <td style={{ padding: 8 }}>
+                  {d.expected_sku} × {d.expected_qty}
+                </td>
+                <td style={{ padding: 8 }}>
+                  {d.observed_sku} × {d.observed_qty}
+                </td>
+                <td style={{ padding: 8 }}>{(d.confidence * 100).toFixed(0)}%</td>
+                <td style={{ padding: 8 }} onClick={(e) => e.stopPropagation()}>
                   {d.resolved ? (
                     <span style={{ color: '#22c55e' }}>Resolved</span>
                   ) : (
-                    <button className="btn" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => onResolve(d.discrepancy_id)}>
+                    <button
+                      className="btn"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => onResolve(d.discrepancy_id)}
+                    >
                       Resolve
                     </button>
                   )}
@@ -61,7 +77,52 @@ export const DiscrepancyTable: React.FC<Props> = ({ discrepancies, onResolve }) 
           </tbody>
         </table>
       </div>
+
+      {selected && (
+        <div
+          onClick={() => setSelected(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(2, 6, 23, 0.75)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 50,
+          }}
+        >
+          <div
+            className="card"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 420, maxWidth: '90vw', display: 'flex', flexDirection: 'column', gap: 10 }}
+          >
+            <h3 style={{ margin: 0 }}>Discrepancy Details — {selected.slot_id}</h3>
+            <div style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.6 }}>
+              <div><strong>Type:</strong> {selected.discrepancy_type}</div>
+              <div><strong>Expected:</strong> {selected.expected_sku} × {selected.expected_qty}</div>
+              <div><strong>Observed:</strong> {selected.observed_sku} × {selected.observed_qty}</div>
+              <div><strong>Confidence:</strong> {(selected.confidence * 100).toFixed(1)}%</div>
+              <div><strong>Audit ID:</strong> {selected.audit_id}</div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+              {!selected.resolved && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    onResolve(selected.discrepancy_id);
+                    setSelected(null);
+                  }}
+                >
+                  Mark Resolved
+                </button>
+              )}
+              <button className="btn" style={{ background: '#334155' }} onClick={() => setSelected(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
-

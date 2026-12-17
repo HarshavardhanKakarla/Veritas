@@ -1,9 +1,10 @@
 import asyncio
 from datetime import datetime, timezone
+import os
 from typing import List, Optional, Set
 import uuid
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -28,13 +29,23 @@ from app.services.simulator import run_simulated_audit
 
 Base.metadata.create_all(bind=engine)
 
+ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+API_KEY = os.environ.get("API_KEY", "").strip()
+
 app = FastAPI(title="Veritas Warehouse Inventory Auditor API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+simulation_lock = asyncio.Lock()
+
+
+def require_api_key(x_api_key: Optional[str] = Header(default=None)):
+    if API_KEY and x_api_key != API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
 
 latest_telemetry = {
     "pose": {"x": -7.0, "y": 0.0, "yaw": 0.0},
@@ -95,7 +106,7 @@ def _upsert_expected_inventory(db: Session, slot_id: str, sku: Optional[str], qt
         db.add(ExpectedInventory(slot_id=slot_id, sku=clean_sku, expected_qty=max(0, int(qty))))
 
 
-@app.post("/api/v1/slots", response_model=SlotOut)
+@app.post("/api/v1/slots", response_model=SlotOut, dependencies=[Depends(require_api_key)])
 def create_slot(payload: SlotCreateIn, db: Session = Depends(get_db)):
     slot_id = payload.slot_id.strip()
     if db.get(ShelfSlot, slot_id):
@@ -119,7 +130,7 @@ def create_slot(payload: SlotCreateIn, db: Session = Depends(get_db)):
     return _slot_to_out(slot, db)
 
 
-@app.patch("/api/v1/slots/{slot_id}", response_model=SlotOut)
+@app.patch("/api/v1/slots/{slot_id}", response_model=SlotOut, dependencies=[Depends(require_api_key)])
 def update_slot(slot_id: str, payload: SlotUpdateIn, db: Session = Depends(get_db)):
     slot = db.get(ShelfSlot, slot_id)
     if not slot:
@@ -145,7 +156,7 @@ def update_slot(slot_id: str, payload: SlotUpdateIn, db: Session = Depends(get_d
     return _slot_to_out(slot, db)
 
 
-@app.delete("/api/v1/slots/{slot_id}")
+@app.delete("/api/v1/slots/{slot_id}", dependencies=[Depends(require_api_key)])
 def delete_slot(slot_id: str, db: Session = Depends(get_db)):
     slot = db.get(ShelfSlot, slot_id)
     if not slot:
@@ -173,23 +184,29 @@ def start_audit(scope: Optional[AuditScopeIn] = Body(default=None), db: Session 
     return StartAuditResponse(audit_id=audit_id, waypoints=[_slot_to_out(s, db) for s in slots])
 
 
-@app.post("/api/v1/audits/simulate")
+@app.post("/api/v1/audits/simulate", dependencies=[Depends(require_api_key)])
 async def start_simulated_audit(
     scope: Optional[AuditScopeIn] = Body(default=None),
     db: Session = Depends(get_db),
 ):
+    if simulation_lock.locked():
+        raise HTTPException(status_code=409, detail="A simulated audit is already in progress")
+
     audit_id = str(uuid.uuid4())[:8]
     run = AuditRun(audit_id=audit_id, status="IN_PROGRESS")
     db.add(run)
     db.commit()
-    asyncio.create_task(
-        run_simulated_audit(
-            audit_id,
-            _broadcast_telemetry,
-            aisle=scope.aisle if scope else None,
-            slot_ids=scope.slot_ids if scope else None,
-        )
-    )
+
+    async def _guarded_sim():
+        async with simulation_lock:
+            await run_simulated_audit(
+                audit_id,
+                _broadcast_telemetry,
+                aisle=scope.aisle if scope else None,
+                slot_ids=scope.slot_ids if scope else None,
+            )
+
+    asyncio.create_task(_guarded_sim())
     return {"audit_id": audit_id, "status": "IN_PROGRESS"}
 
 
@@ -233,6 +250,16 @@ def record_discrepancy(audit_id: str, disc: DiscrepancyIn, db: Session = Depends
     db.commit()
     db.refresh(rec)
     return rec
+
+
+@app.get("/api/v1/audits/{audit_id}/observations")
+def get_observations(audit_id: str, db: Session = Depends(get_db)):
+    return (
+        db.query(ObservedItem)
+        .filter(ObservedItem.audit_id == audit_id)
+        .order_by(ObservedItem.observed_at.desc())
+        .all()
+    )
 
 
 @app.get("/api/v1/audits/{audit_id}/discrepancies", response_model=List[DiscrepancyOut])

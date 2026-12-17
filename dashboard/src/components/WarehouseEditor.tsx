@@ -4,6 +4,7 @@ import { Slot } from '../types';
 interface Props {
   slots: Slot[];
   apiBase: string;
+  pickedCoords?: { x: number; y: number } | null;
   onChanged: () => void;
 }
 
@@ -18,7 +19,7 @@ const inputStyle: React.CSSProperties = {
   boxSizing: 'border-box',
 };
 
-export const WarehouseEditor: React.FC<Props> = ({ slots, apiBase, onChanged }) => {
+export const WarehouseEditor: React.FC<Props> = ({ slots, apiBase, pickedCoords, onChanged }) => {
   const [slotId, setSlotId] = useState('D1-R06-T1-S1');
   const [aisle, setAisle] = useState('D');
   const [rackId, setRackId] = useState('rack_D1');
@@ -27,6 +28,15 @@ export const WarehouseEditor: React.FC<Props> = ({ slots, apiBase, onChanged }) 
   const [mapY, setMapY] = useState(3.0);
   const [waypointX, setWaypointX] = useState(8.5);
   const [waypointY, setWaypointY] = useState(1.9);
+
+  React.useEffect(() => {
+    if (pickedCoords) {
+      setMapX(pickedCoords.x);
+      setMapY(pickedCoords.y);
+      setWaypointX(pickedCoords.x);
+      setWaypointY(Number((pickedCoords.y >= 0 ? pickedCoords.y - 1.1 : pickedCoords.y + 1.1).toFixed(1)));
+    }
+  }, [pickedCoords]);
   const [expectedSku, setExpectedSku] = useState('SKU-ELEC01');
   const [expectedQty, setExpectedQty] = useState(4);
   const [error, setError] = useState('');
@@ -236,3 +246,4 @@ export const WarehouseEditor: React.FC<Props> = ({ slots, apiBase, onChanged }) 
     </div>
   );
 };
+

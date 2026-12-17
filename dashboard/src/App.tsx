@@ -13,6 +13,8 @@ export default function App() {
   const [selectedAudit, setSelectedAudit] = useState<string>('');
   const [auditScope, setAuditScope] = useState<string>('ALL');
   const [showEditor, setShowEditor] = useState<boolean>(false);
+  const [pickedCoords, setPickedCoords] = useState<{ x: number; y: number } | null>(null);
+  const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [discrepancies, setDiscrepancies] = useState<Discrepancy[]>([]);
   const [telemetry, setTelemetry] = useState<Telemetry>({
     pose: { x: -7.0, y: 0.0, yaw: 0.0 },
@@ -35,16 +37,41 @@ export default function App() {
 
   useEffect(() => {
     loadData();
-    const wsUrl = API_BASE.replace(/^http/, 'ws') + '/ws/telemetry';
-    const ws = new WebSocket(wsUrl);
-    ws.onmessage = (ev) => {
-      try {
-        setTelemetry(JSON.parse(ev.data));
-      } catch {
-        // ignore malformed telemetry
-      }
+    let ws: WebSocket | null = null;
+    let retryTimer: number | undefined;
+    let retryMs = 1000;
+    let cancelled = false;
+
+    const connectWs = () => {
+      if (cancelled) return;
+      const wsUrl = API_BASE.replace(/^http/, 'ws') + '/ws/telemetry';
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        setWsConnected(true);
+        retryMs = 1000;
+      };
+      ws.onmessage = (ev) => {
+        try {
+          setTelemetry(JSON.parse(ev.data));
+        } catch {
+          // ignore malformed telemetry
+        }
+      };
+      ws.onclose = () => {
+        setWsConnected(false);
+        if (!cancelled) {
+          retryTimer = window.setTimeout(connectWs, retryMs);
+          retryMs = Math.min(retryMs * 2, 15000);
+        }
+      };
     };
-    return () => ws.close();
+
+    connectWs();
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      ws?.close();
+    };
   }, []);
 
   const refreshSelectedDiscrepancies = async (auditId: string) => {
@@ -97,6 +124,9 @@ export default function App() {
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>Veritas — ROS 2 Warehouse Inventory Auditor</h1>
           <span style={{ fontSize: 13, color: '#94a3b8' }}>
+            <span style={{ color: wsConnected ? '#22c55e' : '#f59e0b', marginRight: 8 }}>
+              ● {wsConnected ? 'Live' : 'Reconnecting'}
+            </span>
             Nav Status: <strong>{telemetry.nav_status}</strong> • Expected Units: <strong>{totalExpectedUnits}</strong>
           </span>
         </div>
@@ -134,10 +164,25 @@ export default function App() {
         </div>
       </header>
 
-      {showEditor && <WarehouseEditor slots={slots} apiBase={API_BASE} onChanged={loadData} />}
+      {showEditor && (
+        <WarehouseEditor
+          slots={slots}
+          apiBase={API_BASE}
+          pickedCoords={pickedCoords}
+          onChanged={loadData}
+        />
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>
-        <WarehouseMap slots={slots} discrepancies={discrepancies} robotPose={telemetry.pose} />
+        <WarehouseMap
+          slots={slots}
+          discrepancies={discrepancies}
+          robotPose={telemetry.pose}
+          pickMode={showEditor}
+          onMapClick={(x, y) => {
+            if (showEditor) setPickedCoords({ x, y });
+          }}
+        />
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Live Perception Feed</h3>
           {telemetry.frame_b64 ? (
