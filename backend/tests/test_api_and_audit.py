@@ -15,7 +15,7 @@ from app.main import (
     record_observation,
     start_audit,
 )
-from app.schemas import DiscrepancyIn, ObservationIn
+from app.schemas import AuditScopeIn, DiscrepancyIn, ObservationIn
 from scripts_helper import ensure_seeded
 from wh_auditor_audit.discrepancy_logic import ObservedItemRecord, evaluate_slot_discrepancies
 
@@ -59,8 +59,12 @@ def test_api_audit_lifecycle():
         slots = list_slots(db=db)
         assert len(slots) >= 6
 
-        started = start_audit(db=db)
+        started = start_audit(scope=None, db=db)
         audit_id = started.audit_id
+
+        aisle_a = start_audit(scope=AuditScopeIn(aisle="A"), db=db)
+        assert len(aisle_a.waypoints) == 3
+        assert all(w.aisle == "A" for w in aisle_a.waypoints)
 
         obs_res = record_observation(
             audit_id=audit_id,

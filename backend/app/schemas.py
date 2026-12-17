@@ -64,6 +64,11 @@ class StartAuditResponse(BaseModel):
     waypoints: List[SlotOut]
 
 
+class AuditScopeIn(BaseModel):
+    aisle: Optional[str] = None
+    slot_ids: Optional[List[str]] = None
+
+
 class TelemetryIn(BaseModel):
     pose: dict
     nav_status: str

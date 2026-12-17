@@ -3,7 +3,7 @@ import base64
 import io
 import math
 from datetime import datetime, timezone
-from typing import Awaitable, Callable, Dict, Tuple
+from typing import Awaitable, Callable, Dict, List, Optional
 
 from PIL import Image, ImageDraw
 
@@ -51,11 +51,18 @@ def _render_mock_camera_frame(
 async def run_simulated_audit(
     audit_id: str,
     broadcast_telemetry: Callable[[Dict], Awaitable[None]],
+    aisle: Optional[str] = None,
+    slot_ids: Optional[List[str]] = None,
     step_delay: float = 0.14,
 ):
     """Runs an async simulated AMR audit inside the backend and streams telemetry."""
     with SessionLocal() as db:
-        slots = db.query(ShelfSlot).order_by(ShelfSlot.aisle, ShelfSlot.slot_id).all()
+        query = db.query(ShelfSlot)
+        if aisle:
+            query = query.filter(ShelfSlot.aisle == aisle)
+        if slot_ids:
+            query = query.filter(ShelfSlot.slot_id.in_(slot_ids))
+        slots = query.order_by(ShelfSlot.aisle, ShelfSlot.slot_id).all()
         waypoints = []
         for s in slots:
             exp = db.query(ExpectedInventory).filter(ExpectedInventory.slot_id == s.slot_id).first()
@@ -71,10 +78,11 @@ async def run_simulated_audit(
             )
 
     curr_x, curr_y, curr_yaw = -7.0, 0.0, 0.0
-    anomalies = {
-        1: ("MISSING_ITEM", "SKU-ELEC02", 1, 32.0, 0.91),
-        3: ("WRONG_PLACEMENT", "SKU-PACK01", 4, 78.0, 0.89),
-        4: ("LOW_CONFIDENCE_REVIEW", "SKU-PACK01", 6, 85.0, 0.46),
+    slot_anomalies = {
+        "A1-R01-T2-S1": ("MISSING_ITEM", "SKU-ELEC02", 1, 32.0, 0.91),
+        "B1-R03-T1-S1": ("WRONG_PLACEMENT", "SKU-PACK01", 4, 78.0, 0.89),
+        "B2-R04-T1-S1": ("LOW_CONFIDENCE_REVIEW", "SKU-PACK01", 6, 85.0, 0.46),
+        "C1-R05-T1-S1": ("MISSING_ITEM", "SKU-PACK02", 2, 44.0, 0.92),
     }
 
     for idx, wp in enumerate(waypoints):
@@ -110,8 +118,8 @@ async def run_simulated_audit(
         )
         await asyncio.sleep(step_delay * 2)
 
-        if idx in anomalies:
-            disc_type, obs_sku, obs_qty, occ, conf = anomalies[idx]
+        if slot_id in slot_anomalies:
+            disc_type, obs_sku, obs_qty, occ, conf = slot_anomalies[slot_id]
             is_disc = True
         else:
             disc_type, obs_sku, obs_qty, occ, conf = None, exp_sku, exp_qty, 82.5, 0.95
@@ -174,3 +182,4 @@ async def run_simulated_audit(
             "frame_b64": done_frame,
         }
     )
+

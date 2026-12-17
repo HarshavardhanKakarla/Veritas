@@ -10,6 +10,7 @@ export default function App() {
   const [slots, setSlots] = useState<Slot[]>([]);
   const [audits, setAudits] = useState<AuditRun[]>([]);
   const [selectedAudit, setSelectedAudit] = useState<string>('');
+  const [auditScope, setAuditScope] = useState<string>('ALL');
   const [discrepancies, setDiscrepancies] = useState<Discrepancy[]>([]);
   const [telemetry, setTelemetry] = useState<Telemetry>({
     pose: { x: -7.0, y: 0.0, yaw: 0.0 },
@@ -61,7 +62,18 @@ export default function App() {
   }, [telemetry.nav_status]);
 
   const startNewAudit = async () => {
-    const res = await fetch(`${API_BASE}/api/v1/audits/simulate`, { method: 'POST' });
+    let body: { aisle?: string; slot_ids?: string[] } = {};
+    if (auditScope.startsWith('AISLE:')) {
+      body = { aisle: auditScope.replace('AISLE:', '') };
+    } else if (auditScope.startsWith('SLOT:')) {
+      body = { slot_ids: [auditScope.replace('SLOT:', '')] };
+    }
+
+    const res = await fetch(`${API_BASE}/api/v1/audits/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
     if (res.ok) {
       const data = await res.json();
       setSelectedAudit(data.audit_id);
@@ -85,7 +97,31 @@ export default function App() {
             Nav Status: <strong>{telemetry.nav_status}</strong> • Expected Units: <strong>{totalExpectedUnits}</strong>
           </span>
         </div>
-        <button className="btn" onClick={startNewAudit}>Run Simulated Audit</button>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <select
+            value={auditScope}
+            onChange={(e) => setAuditScope(e.target.value)}
+            style={{
+              background: '#1e293b',
+              color: '#f8fafc',
+              border: '1px solid #334155',
+              borderRadius: 8,
+              padding: '8px 12px',
+              fontSize: 13,
+            }}
+          >
+            <option value="ALL">Full Warehouse (All Aisles)</option>
+            <option value="AISLE:A">Aisle A Only</option>
+            <option value="AISLE:B">Aisle B Only</option>
+            <option value="AISLE:C">Aisle C Only</option>
+            {slots.map((s) => (
+              <option key={s.slot_id} value={`SLOT:${s.slot_id}`}>
+                Slot: {s.slot_id} ({s.expected_sku})
+              </option>
+            ))}
+          </select>
+          <button className="btn" onClick={startNewAudit}>Run Simulated Audit</button>
+        </div>
       </header>
 
       <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>

@@ -1,9 +1,9 @@
 import asyncio
 from datetime import datetime, timezone
-from typing import List, Set
+from typing import List, Optional, Set
 import uuid
 
-from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -12,6 +12,7 @@ from app.database import Base, engine, get_db
 from app.models import AuditRun, Discrepancy, ExpectedInventory, ObservedItem, ShelfSlot
 from app.schemas import (
     AuditRunOut,
+    AuditScopeIn,
     DiscrepancyIn,
     DiscrepancyOut,
     ObservationIn,
@@ -78,22 +79,37 @@ def get_slot(slot_id: str, db: Session = Depends(get_db)):
 
 
 @app.post("/api/v1/audits/start", response_model=StartAuditResponse)
-def start_audit(db: Session = Depends(get_db)):
+def start_audit(scope: Optional[AuditScopeIn] = Body(default=None), db: Session = Depends(get_db)):
     audit_id = str(uuid.uuid4())[:8]
     run = AuditRun(audit_id=audit_id, status="IN_PROGRESS")
     db.add(run)
     db.commit()
-    slots = db.query(ShelfSlot).order_by(ShelfSlot.aisle, ShelfSlot.slot_id).all()
+    query = db.query(ShelfSlot)
+    if scope and scope.aisle:
+        query = query.filter(ShelfSlot.aisle == scope.aisle)
+    if scope and scope.slot_ids:
+        query = query.filter(ShelfSlot.slot_id.in_(scope.slot_ids))
+    slots = query.order_by(ShelfSlot.aisle, ShelfSlot.slot_id).all()
     return StartAuditResponse(audit_id=audit_id, waypoints=[_slot_to_out(s, db) for s in slots])
 
 
 @app.post("/api/v1/audits/simulate")
-async def start_simulated_audit(db: Session = Depends(get_db)):
+async def start_simulated_audit(
+    scope: Optional[AuditScopeIn] = Body(default=None),
+    db: Session = Depends(get_db),
+):
     audit_id = str(uuid.uuid4())[:8]
     run = AuditRun(audit_id=audit_id, status="IN_PROGRESS")
     db.add(run)
     db.commit()
-    asyncio.create_task(run_simulated_audit(audit_id, _broadcast_telemetry))
+    asyncio.create_task(
+        run_simulated_audit(
+            audit_id,
+            _broadcast_telemetry,
+            aisle=scope.aisle if scope else None,
+            slot_ids=scope.slot_ids if scope else None,
+        )
+    )
     return {"audit_id": audit_id, "status": "IN_PROGRESS"}
 
 
