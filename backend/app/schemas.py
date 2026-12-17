@@ -18,6 +18,45 @@ class SlotOut(BaseModel):
     expected_qty: int = 0
 
 
+class SlotCreateIn(BaseModel):
+    slot_id: str
+    aisle: str
+    rack_id: str
+    tier: int = 1
+    map_x: float
+    map_y: float
+    map_z: float = 0.35
+    waypoint_x: float
+    waypoint_y: float
+    waypoint_yaw: float = 1.57
+    expected_sku: Optional[str] = None
+    expected_qty: int = 0
+
+
+class SlotUpdateIn(BaseModel):
+    aisle: Optional[str] = None
+    rack_id: Optional[str] = None
+    tier: Optional[int] = None
+    map_x: Optional[float] = None
+    map_y: Optional[float] = None
+    map_z: Optional[float] = None
+    waypoint_x: Optional[float] = None
+    waypoint_y: Optional[float] = None
+    waypoint_yaw: Optional[float] = None
+    expected_sku: Optional[str] = None
+    expected_qty: Optional[int] = None
+
+
+class ProductOut(BaseModel):
+    sku: str
+    name: str
+    category: Optional[str] = None
+    barcode_value: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
 class ObservationIn(BaseModel):
     slot_id: str
     detected_sku: Optional[str] = None

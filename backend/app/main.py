@@ -9,14 +9,17 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import Base, engine, get_db
-from app.models import AuditRun, Discrepancy, ExpectedInventory, ObservedItem, ShelfSlot
+from app.models import AuditRun, Discrepancy, ExpectedInventory, ObservedItem, ProductCatalog, ShelfSlot
 from app.schemas import (
     AuditRunOut,
     AuditScopeIn,
     DiscrepancyIn,
     DiscrepancyOut,
     ObservationIn,
+    ProductOut,
+    SlotCreateIn,
     SlotOut,
+    SlotUpdateIn,
     StartAuditResponse,
     TelemetryIn,
 )
@@ -64,9 +67,14 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/api/v1/products", response_model=List[ProductOut])
+def list_products(db: Session = Depends(get_db)):
+    return db.query(ProductCatalog).order_by(ProductCatalog.sku).all()
+
+
 @app.get("/api/v1/slots", response_model=List[SlotOut])
 def list_slots(db: Session = Depends(get_db)):
-    slots = db.query(ShelfSlot).order_by(ShelfSlot.slot_id).all()
+    slots = db.query(ShelfSlot).order_by(ShelfSlot.aisle, ShelfSlot.slot_id).all()
     return [_slot_to_out(s, db) for s in slots]
 
 
@@ -76,6 +84,78 @@ def get_slot(slot_id: str, db: Session = Depends(get_db)):
     if not slot:
         raise HTTPException(status_code=404, detail="Slot not found")
     return _slot_to_out(slot, db)
+
+
+def _upsert_expected_inventory(db: Session, slot_id: str, sku: Optional[str], qty: int):
+    db.query(ExpectedInventory).filter(ExpectedInventory.slot_id == slot_id).delete()
+    if sku:
+        clean_sku = sku.strip().upper()
+        if not db.get(ProductCatalog, clean_sku):
+            db.add(ProductCatalog(sku=clean_sku, name=clean_sku, category="Custom", barcode_value=clean_sku))
+        db.add(ExpectedInventory(slot_id=slot_id, sku=clean_sku, expected_qty=max(0, int(qty))))
+
+
+@app.post("/api/v1/slots", response_model=SlotOut)
+def create_slot(payload: SlotCreateIn, db: Session = Depends(get_db)):
+    slot_id = payload.slot_id.strip()
+    if db.get(ShelfSlot, slot_id):
+        raise HTTPException(status_code=409, detail=f"Slot {slot_id} already exists")
+    slot = ShelfSlot(
+        slot_id=slot_id,
+        aisle=payload.aisle.strip().upper(),
+        rack_id=payload.rack_id.strip(),
+        tier=payload.tier,
+        map_x=payload.map_x,
+        map_y=payload.map_y,
+        map_z=payload.map_z,
+        waypoint_x=payload.waypoint_x,
+        waypoint_y=payload.waypoint_y,
+        waypoint_yaw=payload.waypoint_yaw,
+    )
+    db.add(slot)
+    db.flush()
+    _upsert_expected_inventory(db, slot_id, payload.expected_sku, payload.expected_qty)
+    db.commit()
+    return _slot_to_out(slot, db)
+
+
+@app.patch("/api/v1/slots/{slot_id}", response_model=SlotOut)
+def update_slot(slot_id: str, payload: SlotUpdateIn, db: Session = Depends(get_db)):
+    slot = db.get(ShelfSlot, slot_id)
+    if not slot:
+        raise HTTPException(status_code=404, detail="Slot not found")
+    data = payload.model_dump(exclude_unset=True)
+    exp_sku = data.pop("expected_sku", None)
+    exp_qty = data.pop("expected_qty", None)
+    has_exp_sku = "expected_sku" in payload.model_fields_set
+    has_exp_qty = "expected_qty" in payload.model_fields_set
+
+    for field, val in data.items():
+        if field == "aisle" and isinstance(val, str):
+            val = val.strip().upper()
+        setattr(slot, field, val)
+
+    if has_exp_sku or has_exp_qty:
+        current = db.query(ExpectedInventory).filter(ExpectedInventory.slot_id == slot_id).first()
+        final_sku = exp_sku if has_exp_sku else (current.sku if current else None)
+        final_qty = exp_qty if has_exp_qty and exp_qty is not None else (current.expected_qty if current else 0)
+        _upsert_expected_inventory(db, slot_id, final_sku, final_qty)
+
+    db.commit()
+    return _slot_to_out(slot, db)
+
+
+@app.delete("/api/v1/slots/{slot_id}")
+def delete_slot(slot_id: str, db: Session = Depends(get_db)):
+    slot = db.get(ShelfSlot, slot_id)
+    if not slot:
+        raise HTTPException(status_code=404, detail="Slot not found")
+    db.query(ExpectedInventory).filter(ExpectedInventory.slot_id == slot_id).delete()
+    db.query(ObservedItem).filter(ObservedItem.slot_id == slot_id).delete()
+    db.query(Discrepancy).filter(Discrepancy.slot_id == slot_id).delete()
+    db.delete(slot)
+    db.commit()
+    return {"status": "deleted", "slot_id": slot_id}
 
 
 @app.post("/api/v1/audits/start", response_model=StartAuditResponse)

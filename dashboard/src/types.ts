@@ -5,6 +5,10 @@ export interface Slot {
   tier: number;
   map_x: number;
   map_y: number;
+  map_z: number;
+  waypoint_x: number;
+  waypoint_y: number;
+  waypoint_yaw: number;
   expected_sku: string | null;
   expected_qty: number;
 }

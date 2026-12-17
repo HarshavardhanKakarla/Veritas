@@ -9,13 +9,16 @@ sys.path.insert(
 
 from app.database import Base, SessionLocal, engine
 from app.main import (
+    create_slot,
+    delete_slot,
     export_report,
     list_slots,
     record_discrepancy,
     record_observation,
     start_audit,
+    update_slot,
 )
-from app.schemas import AuditScopeIn, DiscrepancyIn, ObservationIn
+from app.schemas import AuditScopeIn, DiscrepancyIn, ObservationIn, SlotCreateIn, SlotUpdateIn
 from scripts_helper import ensure_seeded
 from wh_auditor_audit.discrepancy_logic import ObservedItemRecord, evaluate_slot_discrepancies
 
@@ -99,3 +102,45 @@ def test_api_audit_lifecycle():
 
         csv_resp = export_report(audit_id=audit_id, format="csv", db=db)
         assert b"MISSING_ITEM" in csv_resp.body
+
+
+def test_warehouse_slot_crud():
+    Base.metadata.create_all(bind=engine)
+    ensure_seeded()
+
+    with SessionLocal() as db:
+        # Clean up if left over from an interrupted run
+        try:
+            delete_slot("D1-TEST-T1-S1", db=db)
+        except Exception:
+            pass
+
+        created = create_slot(
+            SlotCreateIn(
+                slot_id="D1-TEST-T1-S1",
+                aisle="d",
+                rack_id="rack_D1",
+                tier=1,
+                map_x=8.5,
+                map_y=3.0,
+                waypoint_x=8.5,
+                waypoint_y=1.9,
+                expected_sku="SKU-NEW99",
+                expected_qty=5,
+            ),
+            db=db,
+        )
+        assert created.aisle == "D"
+        assert created.expected_sku == "SKU-NEW99"
+        assert created.expected_qty == 5
+
+        updated = update_slot(
+            "D1-TEST-T1-S1",
+            SlotUpdateIn(expected_qty=9, map_x=9.0),
+            db=db,
+        )
+        assert updated.expected_qty == 9
+        assert updated.map_x == 9.0
+
+        deleted = delete_slot("D1-TEST-T1-S1", db=db)
+        assert deleted["status"] == "deleted"

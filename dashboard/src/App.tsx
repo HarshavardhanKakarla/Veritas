@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AuditHistory } from './components/AuditHistory';
 import { DiscrepancyTable } from './components/DiscrepancyTable';
+import { WarehouseEditor } from './components/WarehouseEditor';
 import { WarehouseMap } from './components/WarehouseMap';
 import { AuditRun, Discrepancy, Slot, Telemetry } from './types';
 
@@ -11,6 +12,7 @@ export default function App() {
   const [audits, setAudits] = useState<AuditRun[]>([]);
   const [selectedAudit, setSelectedAudit] = useState<string>('');
   const [auditScope, setAuditScope] = useState<string>('ALL');
+  const [showEditor, setShowEditor] = useState<boolean>(false);
   const [discrepancies, setDiscrepancies] = useState<Discrepancy[]>([]);
   const [telemetry, setTelemetry] = useState<Telemetry>({
     pose: { x: -7.0, y: 0.0, yaw: 0.0 },
@@ -87,6 +89,7 @@ export default function App() {
   };
 
   const totalExpectedUnits = slots.reduce((acc, s) => acc + s.expected_qty, 0);
+  const aisles = Array.from(new Set(slots.map((s) => s.aisle))).sort();
 
   return (
     <div style={{ maxWidth: 1280, margin: '0 auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -98,6 +101,13 @@ export default function App() {
           </span>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <button
+            className="btn"
+            style={{ background: showEditor ? '#475569' : '#1e293b', border: '1px solid #334155' }}
+            onClick={() => setShowEditor((v) => !v)}
+          >
+            {showEditor ? 'Hide Warehouse Editor' : 'Modify Warehouse'}
+          </button>
           <select
             value={auditScope}
             onChange={(e) => setAuditScope(e.target.value)}
@@ -111,9 +121,9 @@ export default function App() {
             }}
           >
             <option value="ALL">Full Warehouse (All Aisles)</option>
-            <option value="AISLE:A">Aisle A Only</option>
-            <option value="AISLE:B">Aisle B Only</option>
-            <option value="AISLE:C">Aisle C Only</option>
+            {aisles.map((a) => (
+              <option key={a} value={`AISLE:${a}`}>Aisle {a} Only</option>
+            ))}
             {slots.map((s) => (
               <option key={s.slot_id} value={`SLOT:${s.slot_id}`}>
                 Slot: {s.slot_id} ({s.expected_sku})
@@ -123,6 +133,8 @@ export default function App() {
           <button className="btn" onClick={startNewAudit}>Run Simulated Audit</button>
         </div>
       </header>
+
+      {showEditor && <WarehouseEditor slots={slots} apiBase={API_BASE} onChanged={loadData} />}
 
       <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>
         <WarehouseMap slots={slots} discrepancies={discrepancies} robotPose={telemetry.pose} />
