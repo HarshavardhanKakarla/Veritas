@@ -1,0 +1,6 @@
+string slot_id
+---
+bool success
+string expected_sku
+int32 expected_qty
+

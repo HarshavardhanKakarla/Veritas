@@ -1,0 +1,107 @@
+import { useEffect, useState } from 'react';
+import { AuditHistory } from './components/AuditHistory';
+import { DiscrepancyTable } from './components/DiscrepancyTable';
+import { WarehouseMap } from './components/WarehouseMap';
+import { AuditRun, Discrepancy, Slot, Telemetry } from './types';
+
+const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000';
+
+export default function App() {
+  const [slots, setSlots] = useState<Slot[]>([]);
+  const [audits, setAudits] = useState<AuditRun[]>([]);
+  const [selectedAudit, setSelectedAudit] = useState<string>('');
+  const [discrepancies, setDiscrepancies] = useState<Discrepancy[]>([]);
+  const [telemetry, setTelemetry] = useState<Telemetry>({
+    pose: { x: -7.0, y: 0.0, yaw: 0.0 },
+    nav_status: 'IDLE',
+    frame_b64: '',
+  });
+
+  const loadData = async () => {
+    const [sRes, aRes] = await Promise.all([
+      fetch(`${API_BASE}/api/v1/slots`),
+      fetch(`${API_BASE}/api/v1/audits`),
+    ]);
+    if (sRes.ok) setSlots(await sRes.json());
+    if (aRes.ok) {
+      const list: AuditRun[] = await aRes.json();
+      setAudits(list);
+      if (!selectedAudit && list.length > 0) setSelectedAudit(list[0].audit_id);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+    const wsUrl = API_BASE.replace(/^http/, 'ws') + '/ws/telemetry';
+    const ws = new WebSocket(wsUrl);
+    ws.onmessage = (ev) => {
+      try {
+        setTelemetry(JSON.parse(ev.data));
+      } catch {
+        // ignore malformed telemetry
+      }
+    };
+    return () => ws.close();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedAudit) return;
+    fetch(`${API_BASE}/api/v1/audits/${selectedAudit}/discrepancies`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then(setDiscrepancies);
+  }, [selectedAudit]);
+
+  const startNewAudit = async () => {
+    const res = await fetch(`${API_BASE}/api/v1/audits/start`, { method: 'POST' });
+    if (res.ok) {
+      const data = await res.json();
+      setSelectedAudit(data.audit_id);
+      loadData();
+    }
+  };
+
+  const resolveDiscrepancy = async (id: number) => {
+    await fetch(`${API_BASE}/api/v1/discrepancies/${id}/resolve`, { method: 'PATCH' });
+    setDiscrepancies((prev) => prev.map((d) => (d.discrepancy_id === id ? { ...d, resolved: true } : d)));
+  };
+
+  const totalExpectedUnits = slots.reduce((acc, s) => acc + s.expected_qty, 0);
+
+  return (
+    <div style={{ maxWidth: 1280, margin: '0 auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 22 }}>Veritas — ROS 2 Warehouse Inventory Auditor</h1>
+          <span style={{ fontSize: 13, color: '#94a3b8' }}>
+            Nav Status: <strong>{telemetry.nav_status}</strong> • Expected Units: <strong>{totalExpectedUnits}</strong>
+          </span>
+        </div>
+        <button className="btn" onClick={startNewAudit}>Start New Audit</button>
+      </header>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>
+        <WarehouseMap slots={slots} discrepancies={discrepancies} robotPose={telemetry.pose} />
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Live Perception Feed</h3>
+          {telemetry.frame_b64 ? (
+            <img
+              src={`data:image/jpeg;base64,${telemetry.frame_b64}`}
+              alt="Perception stream"
+              style={{ width: '100%', borderRadius: 8 }}
+            />
+          ) : (
+            <div style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0f172a', borderRadius: 8, color: '#64748b', fontSize: 13 }}>
+              Waiting for ROS 2 camera stream...
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>
+        <DiscrepancyTable discrepancies={discrepancies} onResolve={resolveDiscrepancy} />
+        <AuditHistory audits={audits} selectedAuditId={selectedAudit} onSelect={setSelectedAudit} apiBase={API_BASE} />
+      </div>
+    </div>
+  );
+}
+

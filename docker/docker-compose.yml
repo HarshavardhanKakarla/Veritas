@@ -1,0 +1,60 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: veritas
+      POSTGRES_PASSWORD: veritas_password
+      POSTGRES_DB: veritas_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U veritas -d veritas_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ../backend
+    environment:
+      DATABASE_URL: postgresql+psycopg2://veritas:veritas_password@postgres:5432/veritas_db
+      EVIDENCE_DIR: /data/evidence
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - evidence_data:/data/evidence
+
+  dashboard:
+    build:
+      context: ../dashboard
+    environment:
+      VITE_API_BASE: http://localhost:8000
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
+  ros2_auditor:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.ros2
+    environment:
+      BACKEND_URL: http://backend:8000
+      DISPLAY: ${DISPLAY:-:0}
+    depends_on:
+      - backend
+    volumes:
+      - evidence_data:/data/evidence
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+
+volumes:
+  pgdata:
+  evidence_data:
+

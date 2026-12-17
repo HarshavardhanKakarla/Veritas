@@ -1,0 +1,14 @@
+# Goal
+string audit_id
+string slot_id
+geometry_msgs/PoseStamped inspect_pose
+---
+# Result
+bool success
+wh_auditor_interfaces/SlotObservation observation
+string message
+---
+# Feedback
+string current_stage           # "NAVIGATING", "DWELLING", "SCANNING", "ANALYZING"
+float32 progress_pct
+
